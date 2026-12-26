@@ -8,6 +8,10 @@
 *{box-sizing:border-box}body{margin:0;background:#202621;color:#f5f2e9;font-family:system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 24px;background:#28332d}h1{font-size:clamp(20px,3vw,30px);margin:0}p{margin:4px 0;color:#c8d3c8;font-size:14px}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}button,.import,select{font:inherit;border:1px solid #789080;border-radius:10px;padding:10px 14px;background:#35443b;color:#fff;cursor:pointer}.import{background:#c9e6a1;color:#20311c;border:0;font-weight:700}button:disabled,select:disabled{opacity:.5;cursor:default}button:focus-visible,.import:focus-visible,select:focus-visible{outline:3px solid #e9d47c;outline-offset:3px}#file{position:absolute;width:1px;height:1px;opacity:0}#file:focus-visible + .import{outline:3px solid #e9d47c}.status{padding:12px 24px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:#303a32;font-size:14px}.meter{width:120px;height:8px;background:#17251b;border-radius:8px;overflow:hidden}.meter i{display:block;height:100%;background:#c9e6a1;width:0;transition:width .2s}.progress{display:flex;gap:10px;align-items:center}
 #table{position:relative;overflow:hidden;min-height:540px;background-color:#825735;background-image:repeating-linear-gradient(2deg,#ffffff08 0px,#ffffff08 2px,transparent 3px,transparent 27px),repeating-linear-gradient(0deg,#42271025 0px,#42271025 3px,transparent 4px,transparent 110px);border:8px solid #57371f;border-radius:18px;margin:12px;box-shadow:inset 0 0 45px #29180f60;touch-action:none}
 #empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;pointer-events:none;color:#fff2df}#empty strong{font-size:clamp(24px,5vw,40px)}#empty p{color:#f3dfc4}.board{position:absolute;background:#392b20;border:7px solid #d6ad70;border-radius:9px;box-shadow:0 0 0 2px #51391f,0 8px 18px #24150980;pointer-events:none}.board-inner{position:absolute;overflow:hidden;background-color:#45372a;background-size:100% 100%;opacity:1}.board-inner:before{content:"";position:absolute;inset:0;background:#392b2080}.piece{position:absolute;cursor:grab;touch-action:none;user-select:none;filter:drop-shadow(1px 3px 2px #24180d99);outline:none}.piece svg{width:100%;height:100%;display:block;overflow:visible;pointer-events:none}.piece.dragging{cursor:grabbing;filter:drop-shadow(2px 6px 4px #24180da0)}.piece.placed{filter:none;pointer-events:none}.piece:focus-visible{filter:drop-shadow(0 0 4px #fff68a)}#win{color:#d8f3b3;font-weight:700}footer{padding:4px 24px 18px;color:#c8d3c8;font-size:13px} [hidden]{display:none!important}
+#table{touch-action:pan-y pinch-zoom}
+.piece{pointer-events:none}
+.piece.placed{pointer-events:none}
+.piece svg .hit{pointer-events:fill;touch-action:none}
 </style>
 </head>
 <body>
@@ -21,11 +25,11 @@
 </header>
 <div class="status"><span id="message" role="status">Choose a picture to begin</span><div class="progress"><span id="count">0 / 0</span><span class="meter"><i id="bar"></i></span></div></div>
 <main id="table" aria-label="Puzzle table"><div id="empty"><strong>Your puzzle table</strong><p>Import a picture to scatter its pieces here.</p></div></main>
-<footer>Drag pieces into their matching positions in the center frame. On a keyboard, focus a piece and use the arrow keys to move it. Hold Shift for larger moves.</footer>
+<footer>Drop pieces into the frame to lock them to the nearest open spot. You can move them again. On a keyboard, use arrow keys to move a focused piece and Enter to lock it. Hold Shift for larger moves.</footer>
 <script>
 const table=document.querySelector('#table'), file=document.querySelector('#file'), difficulty=document.querySelector('#difficulty'), shuffle=document.querySelector('#shuffle');
 const message=document.querySelector('#message'), count=document.querySelector('#count'), bar=document.querySelector('#bar');
-let photo=null, url='', pieces=[], cols=0, rows=0, cw=0,ch=0,bx=0,by=0,pad=0, board=null, z=10, drag=null, seed=0, resizeTimer;
+let photo=null, url='', pieces=[], cols=0, rows=0, cw=0,ch=0,bx=0,by=0,pad=0, board=null, z=10, drag=null, seed=0, resizeTimer, lastWidth=0;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 function shuffleArray(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
@@ -51,20 +55,30 @@ function update(){
  const n=pieces.filter(p=>p.done).length;
  count.textContent=n+' / '+pieces.length;
  bar.style.width=(pieces.length?100*n/pieces.length:0)+'%';
- message.textContent=n===pieces.length&&n>0?'Puzzle complete!':n+' of '+pieces.length+' pieces placed';
+ message.textContent=pieces.length>0&&pieces.every(p=>p.done&&p.slot===p.r*cols+p.c)?'Puzzle complete!':n+' of '+pieces.length+' pieces placed';
 }
 function position(p,x,y){p.x=x;p.y=y;p.el.style.left=x+'px';p.el.style.top=y+'px'}
-function target(p){return [bx+p.c*cw-pad,by+p.r*ch-pad]}
+function slotPosition(slot){return [bx+(slot%cols)*cw-pad,by+Math.floor(slot/cols)*ch-pad]}
+function unlock(p){p.done=false;p.slot=null;p.el.classList.remove('placed');update()}
 function finish(p){
- const [x,y]=target(p);
- if(Math.hypot(p.x-x,p.y-y)<Math.max(15,Math.min(cw,ch)*.29)){
- position(p,x,y);p.done=true;p.el.classList.remove('dragging');p.el.classList.add('placed');p.el.tabIndex=-1;p.el.style.zIndex=2;update();return true
- }return false
+ const centerX=p.x+pad+cw/2,centerY=p.y+pad+ch/2;
+ if(centerX<bx||centerX>bx+cols*cw||centerY<by||centerY>by+rows*ch){update();return false}
+ const occupied=new Set(pieces.filter(q=>q!==p&&q.done).map(q=>q.slot));
+ let best=-1,distance=Infinity;
+ for(let i=0;i<cols*rows;i++){
+  if(occupied.has(i))continue;
+  const [x,y]=slotPosition(i),d=Math.hypot(p.x-x,p.y-y);
+  if(d<distance){distance=d;best=i}
+ }
+ if(best<0)return false;
+ const [x,y]=slotPosition(best);position(p,x,y);
+ p.done=true;p.slot=best;p.el.classList.add('placed');p.el.style.zIndex=3+best;update();return true
 }
 function bind(p){
  const el=p.el;
  el.addEventListener('pointerdown',e=>{
- if(p.done||drag||e.button!==0)return;
+ if(drag||e.button!==0)return;
+ if(p.done)unlock(p);
  e.preventDefault();el.focus({preventScroll:true});drag={p,id:e.pointerId,sx:e.clientX,sy:e.clientY,x:p.x,y:p.y};
  el.setPointerCapture(e.pointerId);el.classList.add('dragging');el.style.zIndex=++z;
  });
@@ -76,14 +90,15 @@ function bind(p){
  el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);el.addEventListener('lostpointercapture',end);
  el.addEventListener('keydown',e=>{
  const dirs={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
- if(p.done||!dirs[e.key])return;e.preventDefault();let [dx,dy]=dirs[e.key],step=e.shiftKey?25:5;
- el.style.zIndex=++z;position(p,clamp(p.x+dx*step,-pad,table.clientWidth-cw-pad),clamp(p.y+dy*step,-pad,table.clientHeight-ch-pad));finish(p)
+ if(e.key==='Enter'){e.preventDefault();finish(p);return}
+ if(!dirs[e.key])return;e.preventDefault();if(p.done)unlock(p);let [dx,dy]=dirs[e.key],step=e.shiftKey?25:5;
+ el.style.zIndex=++z;position(p,clamp(p.x+dx*step,-pad,table.clientWidth-cw-pad),clamp(p.y+dy*step,-pad,table.clientHeight-ch-pad));
  });
 }
 function build(restore=[]){
  if(!photo)return;
  drag=null;table.replaceChildren();pieces=[];z=10;
- const w=table.clientWidth;
+ const w=table.clientWidth;lastWidth=w;
  const ratio=photo.width/photo.height;
  const desired={easy:12,medium:24,hard:48}[difficulty.value];
  cols=clamp(Math.round(Math.sqrt(desired*ratio)),2,12);
@@ -121,11 +136,15 @@ function build(restore=[]){
  const el=document.createElement('div');el.className='piece';el.tabIndex=0;el.setAttribute('aria-label','Puzzle piece '+(idx+1));
  const vw=cw+2*pad,vh=ch+2*pad;
  el.style.width=vw+'px';el.style.height=vh+'px';
- el.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+(c*cw-pad)+' '+(r*ch-pad)+' '+vw+' '+vh+'"><defs><clipPath id="'+id+'"><path d="'+cutPath(c,r)+'"/></clipPath></defs><image href="'+url+'" x="0" y="0" width="'+bw+'" height="'+bh+'" preserveAspectRatio="none" clip-path="url(#'+id+')"/><path d="'+cutPath(c,r)+'" fill="none" stroke="#372719" stroke-opacity=".35" stroke-width="1"/></svg>';
- const p={c,r,el,done:false,x:0,y:0};pieces.push(p);table.append(el);bind(p);
+ el.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+(c*cw-pad)+' '+(r*ch-pad)+' '+vw+' '+vh+'"><defs><clipPath id="'+id+'"><path d="'+cutPath(c,r)+'"/></clipPath></defs><image href="'+url+'" x="0" y="0" width="'+bw+'" height="'+bh+'" preserveAspectRatio="none" clip-path="url(#'+id+')"/><path d="'+cutPath(c,r)+'" fill="none" stroke="#372719" stroke-opacity=".35" stroke-width="1"/><path class="hit" d="'+cutPath(c,r)+'" fill="transparent"/></svg>';
+ const p={c,r,el,done:false,slot:null,x:0,y:0};pieces.push(p);table.append(el);bind(p);
  const s=slots[i]||[12,12];position(p,clamp(s[0],-pad,w-cw-pad),clamp(s[1],-pad,table.clientHeight-ch-pad));el.style.zIndex=3+i;
  });
- for(const p of pieces){if(restore.includes(p.r*cols+p.c)){const [x,y]=target(p);position(p,x,y);p.done=true;p.el.classList.add('placed');p.el.tabIndex=-1;p.el.style.zIndex=2}}
+ for(const entry of restore){
+  const p=pieces.find(q=>q.r*cols+q.c===entry.id);
+  if(!p)continue;
+  const [x,y]=slotPosition(entry.slot);position(p,x,y);p.done=true;p.slot=entry.slot;p.el.classList.add("placed");p.el.style.zIndex=3+entry.slot;
+ }
  update();shuffle.disabled=false;
 }
 file.addEventListener('change',()=>{
@@ -136,7 +155,7 @@ file.addEventListener('change',()=>{
  img.src=next;file.value='';
 });
 shuffle.addEventListener('click',()=>build());difficulty.addEventListener('change',()=>build());
-window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(photo){const placed=pieces.filter(p=>p.done).map(p=>p.r*cols+p.c);build(placed)}},180)});
+window.addEventListener('resize',()=>{if(table.clientWidth===lastWidth)return;clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(photo&&table.clientWidth!==lastWidth){const placed=pieces.filter(p=>p.done).map(p=>({id:p.r*cols+p.c,slot:p.slot}));build(placed)}},180)});
 </script>
 </body>
 </html>
