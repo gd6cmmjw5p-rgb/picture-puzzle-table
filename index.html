@@ -102,7 +102,7 @@ function build(restore=[]){
  table.style.height=h+'px';bx=(w-bw)/2;by=(table.clientHeight-bh)/2;
  board=document.createElement('div');board.className='board';
  Object.assign(board.style,{left:(bx-7)+'px',top:(by-7)+'px',width:(bw+14)+'px',height:(bh+14)+'px'});
- const inner=document.createElement('div');inner.className='board-inner';Object.assign(inner.style,{inset:'0',backgroundImage:'url("'+url+'")'});
+ const inner=document.createElement('div');inner.className='board-inner';Object.assign(inner.style,{inset:'0'});
  board.append(inner);table.append(board);
  let slots=[];
  for(let band=0;band<bands;band++)for(let j=0;j<across;j++){
@@ -140,4 +140,5 @@ window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setT
 </script>
 </body>
 </html>
+
 
